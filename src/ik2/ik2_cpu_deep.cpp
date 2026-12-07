@@ -56,10 +56,10 @@ static void q8_rows(const Q8Block* p, const float* x, int K, float* out) {
     __m256 lane[32];
     for (auto& a : lane)
         a = _mm256_setzero_ps();
-    for (int sb = 0; sb < K / 32; sb += 2) {
+    const int n_sb = K / 32;
+    for (int sb = 0; sb < n_sb; sb += 2) {
         const float* v = x + sb * 32;
         const Q8Block& a = p[sb];
-        const Q8Block& b = p[sb + 1];
         auto g = _mm256_mul_ps(w8(a.w[1]), _mm256_set1_ps(v[1]));
         g = _mm256_fmadd_ps(w8(a.w[0]), _mm256_set1_ps(v[0]), g);
         for (int t = 2; t < 30; t += 4)
@@ -69,11 +69,14 @@ static void q8_rows(const Q8Block* p, const float* x, int K, float* out) {
         g = _mm256_add_ps(g, z);
         auto& val = lane[(sb / 2) % 32];
         val = _mm256_fmadd_ps(g, _mm256_load_ps(a.d), val);
-        v += 32;
-        g = q8_four(b, v, 0);
-        for (int t = 4; t < 32; t += 4)
-            g = _mm256_add_ps(g, q8_four(b, v, t));
-        val = _mm256_fmadd_ps(g, _mm256_load_ps(b.d), val);
+        if (sb + 1 < n_sb) {
+            const Q8Block& b = p[sb + 1];
+            v += 32;
+            g = q8_four(b, v, 0);
+            for (int t = 4; t < 32; t += 4)
+                g = _mm256_add_ps(g, q8_four(b, v, t));
+            val = _mm256_fmadd_ps(g, _mm256_load_ps(b.d), val);
+        }
     }
     for (int step = 16; step > 0; step /= 2)
         for (int i = 0; i < step; ++i)
@@ -134,7 +137,7 @@ std::shared_ptr<PackedLayer> pack_layer(int C, int F, int K, int E, const uint8_
                         const uint8_t* q = raw[p] + expert * stride[p] + ((r0 + j) * (k / 32) + sb) * 34;
                         uint16_t h;
                         std::memcpy(&h, q, sizeof(h));
-                        dst[sb].d[j] = _cvtsh_ss(h);
+                        dst[sb].d[j] = _mm_cvtss_f32(_mm_cvtph_ps(_mm_cvtsi32_si128((int)h)));
                         for (int z = 0; z < 32; ++z)
                             dst[sb].w[z][j] = (int8_t)q[2 + z];
                     }
